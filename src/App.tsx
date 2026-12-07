@@ -763,6 +763,13 @@ export default function App() {
     setShowProfileModal(false);
   };
 
+  const toggleLanguage = () => {
+    const newLang: StudentProfile["language"] = profile.language === "mr" ? "en" : "mr";
+    const updated: StudentProfile = { ...profile, language: newLang };
+    setProfile(updated);
+    localStorage.setItem("gg_student_profile", JSON.stringify(updated));
+  };
+
   // Copy citation helper
   const handleCopyCitation = (chunk: TextbookChunk) => {
     const text = `[${chunk.board === "SSC_MH" ? "Maharashtra State Board (SSC)" : "NCERT"}, Class ${chunk.class}, ${chunk.chapter}, Page ${chunk.page}] "${chunk.title}": ${chunk.content}`;
@@ -999,12 +1006,7 @@ export default function App() {
 
               {/* Language Switcher */}
               <button
-                onClick={() => {
-                  const newLang = profile.language === "mr" ? "en" : "mr";
-                  const updated = { ...profile, language: newLang };
-                  setProfile(updated);
-                  localStorage.setItem("gg_student_profile", JSON.stringify(updated));
-                }}
+                onClick={toggleLanguage}
                 className="px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs"
                 title="Switch Language (मराठी / English)"
               >
@@ -2367,12 +2369,7 @@ export default function App() {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => {
-                      const newLang = profile.language === "mr" ? "en" : "mr";
-                      const updated = { ...profile, language: newLang };
-                      setProfile(updated);
-                      localStorage.setItem("gg_student_profile", JSON.stringify(updated));
-                    }}
+                    onClick={toggleLanguage}
                     className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer"
                   >
                     {profile.language === "mr" ? "मराठी (Active)" : "English (Active)"}
