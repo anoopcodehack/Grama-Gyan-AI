@@ -96,9 +96,31 @@ export interface AuthSession {
   signature: string;
 }
 
-const JWT_SECRET = process.env.AUTH_SECRET || "gramagyan_rural_sec_key_2026";
+let ephemeralDevSecret: string | null = null;
+let warnedMissingSecret = false;
+
+export function getAuthSecret(): string {
+  const configuredSecret = process.env.AUTH_SECRET?.trim();
+  if (configuredSecret) {
+    return configuredSecret;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET environment variable must be configured in production.");
+  }
+
+  if (!ephemeralDevSecret) {
+    ephemeralDevSecret = crypto.randomBytes(32).toString("hex");
+  }
+  if (!warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn("[Auth] AUTH_SECRET is not set; generated an ephemeral random HMAC key for this non-production process.");
+  }
+  return ephemeralDevSecret;
+}
 
 export function generateSessionToken(name: string, role: UserRole = "student", schoolId: string = "MH-ZP-042"): string {
+  const secret = getAuthSecret();
   const payload = {
     userId: `usr_${crypto.randomBytes(6).toString("hex")}`,
     name,
@@ -108,7 +130,7 @@ export function generateSessionToken(name: string, role: UserRole = "student", s
     expiresAt: Date.now() + 24 * 60 * 60 * 1000 // 24 hours
   };
   const payloadStr = JSON.stringify(payload);
-  const signature = crypto.createHmac("sha256", JWT_SECRET).update(payloadStr).digest("hex");
+  const signature = crypto.createHmac("sha256", secret).update(payloadStr).digest("hex");
   return Buffer.from(JSON.stringify({ ...payload, signature })).toString("base64");
 }
 
@@ -116,16 +138,25 @@ export function verifySessionToken(token: string): { valid: boolean; session?: A
   try {
     if (!token) return { valid: false, error: "Authentication token missing." };
     const decoded = JSON.parse(Buffer.from(token, "base64").toString("utf-8"));
+    if (!decoded || typeof decoded !== "object") {
+      return { valid: false, error: "Malformed session token format." };
+    }
     const { signature, ...payload } = decoded;
-    const expectedSig = crypto.createHmac("sha256", JWT_SECRET).update(JSON.stringify(payload)).digest("hex");
-    if (signature !== expectedSig) {
+    if (typeof signature !== "string" || !/^[0-9a-f]{64}$/i.test(signature)) {
       return { valid: false, error: "Cryptographic signature mismatch. Token corrupted or tampered." };
     }
-    if (Date.now() > payload.expiresAt) {
+    const secret = getAuthSecret();
+    const expectedSig = crypto.createHmac("sha256", secret).update(JSON.stringify(payload)).digest("hex");
+    const sigBuf = Buffer.from(signature, "hex");
+    const expectedBuf = Buffer.from(expectedSig, "hex");
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return { valid: false, error: "Cryptographic signature mismatch. Token corrupted or tampered." };
+    }
+    if (typeof payload.expiresAt !== "number" || Date.now() > payload.expiresAt) {
       return { valid: false, error: "Session token has expired. Please log in again." };
     }
     return { valid: true, session: decoded };
-  } catch (e: any) {
+  } catch {
     return { valid: false, error: "Malformed session token format." };
   }
 }

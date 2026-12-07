@@ -1,10 +1,78 @@
 import crypto from "crypto";
+import mongoose from "mongoose";
 import QueryCache from "../models/QueryCache.model.js";
 import { retrieveRelevantChunks } from "./retrieval.service.js";
 import { findAnalogyForQuery } from "./analogy.service.js";
 import { assemblePromptContext } from "./promptBuilder.service.js";
-import { generateTutorResponse } from "./llm.service.js";
+import { generateTutorResponseWithMeta } from "./llm.service.js";
 import { CULTURAL_ANALOGIES } from "../../src/data/textbooks.js";
+import logger from "../utils/logger.js";
+
+function isDatabaseConnected() {
+  return mongoose.connection.readyState === 1;
+}
+
+async function readCachedQuery(queryHash) {
+  if (!isDatabaseConnected()) {
+    logger.warn("[Cache] Skipping cache read; MongoDB is not connected.", {
+      queryHash,
+      readyState: mongoose.connection.readyState,
+    });
+    return { cached: null, status: "db_disconnected" };
+  }
+
+  try {
+    const cached = await QueryCache.findOne({ query_hash: queryHash });
+    return { cached, status: cached ? "hit" : "miss" };
+  } catch (cacheErr) {
+    logger.error("[Cache] Failed to read from QueryCache.", {
+      queryHash,
+      errorName: cacheErr?.name,
+      errorCode: cacheErr?.code,
+      message: cacheErr?.message,
+    });
+    return { cached: null, status: "read_error", error: cacheErr };
+  }
+}
+
+async function writeCachedQuery(entry) {
+  if (!isDatabaseConnected()) {
+    logger.warn("[Cache] Skipping cache write; MongoDB is not connected.", {
+      queryHash: entry.query_hash,
+      readyState: mongoose.connection.readyState,
+    });
+    return { persisted: false, status: "db_disconnected" };
+  }
+
+  try {
+    await QueryCache.findOneAndUpdate(
+      { query_hash: entry.query_hash },
+      { $setOnInsert: entry },
+      { upsert: true, new: false, setDefaultsOnInsert: true }
+    );
+    return { persisted: true, status: "stored" };
+  } catch (dbErr) {
+    if (dbErr?.code === 11000) {
+      logger.info("[Cache] Concurrent cache insert already exists for query.", {
+        queryHash: entry.query_hash,
+      });
+      return { persisted: true, status: "already_exists" };
+    }
+
+    logger.error("[Cache] Failed to persist QueryCache entry; potential data loss.", {
+      queryHash: entry.query_hash,
+      errorName: dbErr?.name,
+      errorCode: dbErr?.code,
+      message: dbErr?.message,
+    });
+
+    if (process.env.STRICT_CACHE_PERSISTENCE === "true") {
+      throw dbErr;
+    }
+
+    return { persisted: false, status: "write_error", error: dbErr };
+  }
+}
 
 // Main handler for scientific queries
 export async function handleScientificQuery(req, res) {
@@ -22,20 +90,17 @@ export async function handleScientificQuery(req, res) {
       .update(`${query_text.trim().toLowerCase()}_${board}_${classNum}_${language}`)
       .digest("hex");
 
-    try {
-      const cached = await QueryCache.findOne({ query_hash: queryHash });
-      if (cached) {
-        console.log("[Cache Hit] Served response from local Atlas query cache.");
-        return res.json({
-          text: cached.response_text,
-          conceptDetected: cached.analogyUsed ? cached.analogyUsed.concept : "Curriculum Standard",
-          citations: cached.citations,
-          analogyUsed: cached.analogyUsed,
-          isOfflineCached: true,
-        });
-      }
-    } catch (cacheErr) {
-      // Database not active or caching failed; proceed cleanly
+    const cacheRead = await readCachedQuery(queryHash);
+    if (cacheRead.cached) {
+      logger.info("[Cache Hit] Served response from local Atlas query cache.", { queryHash });
+      res.setHeader("X-Cache-Status", "hit");
+      return res.json({
+        text: cacheRead.cached.response_text,
+        conceptDetected: cacheRead.cached.analogyUsed ? cacheRead.cached.analogyUsed.concept : "Curriculum Standard",
+        citations: cacheRead.cached.citations,
+        analogyUsed: cacheRead.cached.analogyUsed,
+        isOfflineCached: true,
+      });
     }
 
     // 2. Retrieve state textbook chunks
@@ -53,13 +118,14 @@ export async function handleScientificQuery(req, res) {
     });
 
     // 5. Query Gemini Flash or fallback Low Latency LLM
-    const finalText = await generateTutorResponse({
+    const llmResult = await generateTutorResponseWithMeta({
       queryText: query_text,
       systemInstruction,
     });
 
     const outputPayload = {
-      text: finalText,
+      text: llmResult.text,
+      provider: llmResult.provider,
       conceptDetected: matchedAnalogy ? matchedAnalogy.concept : "Science Concepts",
       citations: chunks.map((c) => ({
         chapter: c.chapter,
@@ -77,26 +143,36 @@ export async function handleScientificQuery(req, res) {
         : undefined,
     };
 
-    // 6. Asynchronously store in Cache if DB is operating
-    try {
-      await QueryCache.create({
+    // 6. Persist in Cache (skip mock responses; surface DB errors via logs & response header)
+    if (llmResult.isMock) {
+      res.setHeader("X-Cache-Status", "skipped-mock");
+    } else {
+      const cacheWrite = await writeCachedQuery({
         query_hash: queryHash,
         query_text,
         board,
-        classNum,
+        classNum: String(classNum),
         language,
-        response_text: finalText,
+        response_text: llmResult.text,
         citations: outputPayload.citations,
         analogyUsed: outputPayload.analogyUsed,
       });
-    } catch (dbErr) {
-      // MongoDB offline; ignore and deliver payload
+      res.setHeader("X-Cache-Status", cacheRead.status === "read_error" ? `read-error;${cacheWrite.status}` : cacheWrite.status);
     }
 
     res.json(outputPayload);
   } catch (err) {
-    console.error("[Orchestrator Error]:", err);
-    res.status(500).json({ error: "Something went wrong in the orchestrator.", detail: err.message });
+    logger.error("[Orchestrator Error]", {
+      code: err?.code,
+      message: err?.message,
+      causes: err?.causes,
+    });
+    const statusCode = err?.statusCode || 500;
+    res.status(statusCode).json({
+      error: err?.code || "ORCHESTRATOR_ERROR",
+      message: "Something went wrong in the orchestrator.",
+      detail: err.message,
+    });
   }
 }
 

@@ -90,6 +90,35 @@ describe("2. Authentication & Cryptographic Token Verification Tests", () => {
     const verified = verifySessionToken("not_a_valid_token");
     assert.strictEqual(verified.valid, false);
   });
+
+  test("Should require AUTH_SECRET in production mode", () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.AUTH_SECRET;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.AUTH_SECRET;
+      assert.throws(() => generateSessionToken("Prod User", "student"), /AUTH_SECRET/);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = prevSecret;
+    }
+  });
+
+  test("Should reject tokens signed with a different AUTH_SECRET", () => {
+    const prevSecret = process.env.AUTH_SECRET;
+    try {
+      process.env.AUTH_SECRET = "first_test_secret_value_1234567890";
+      const token = generateSessionToken("Priya Patil", "student");
+      process.env.AUTH_SECRET = "second_test_secret_value_0987654321";
+      const verified = verifySessionToken(token);
+      assert.strictEqual(verified.valid, false);
+      assert.match(verified.error!, /signature mismatch/i);
+    } finally {
+      if (prevSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = prevSecret;
+    }
+  });
 });
 
 describe("3. Sliding Window Rate Limiting Tests", () => {
