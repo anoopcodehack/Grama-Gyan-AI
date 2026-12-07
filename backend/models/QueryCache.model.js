@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 const QueryCacheSchema = new mongoose.Schema({
+  schemaVersion: { type: Number, default: 2 },
   query_hash: { type: String, required: true, unique: true, index: true },
   query_text: { type: String, required: true },
   board: { type: String, required: true },
@@ -9,6 +10,7 @@ const QueryCacheSchema = new mongoose.Schema({
   response_text: { type: String, required: true },
   citations: [{
     chapter: String,
+    chapter_number: Number,
     page: Number,
     snippet: String,
     subject: String

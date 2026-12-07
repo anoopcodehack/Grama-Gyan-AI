@@ -168,7 +168,30 @@ interface RateLimitRecord {
   timestamps: number[];
 }
 
+const MAX_RATE_LIMIT_CLIENTS = 10000;
 const rateLimitStore = new Map<string, RateLimitRecord>();
+let lastRateLimitPruneAt = 0;
+
+function pruneRateLimitStore(now: number, windowStart: number): void {
+  lastRateLimitPruneAt = now;
+  for (const [key, record] of rateLimitStore.entries()) {
+    const active = record.timestamps.filter((ts) => ts > windowStart);
+    if (active.length === 0) {
+      rateLimitStore.delete(key);
+    } else {
+      record.timestamps = active;
+    }
+  }
+}
+
+export function getRateLimitStoreSize(): number {
+  return rateLimitStore.size;
+}
+
+export function clearRateLimitStore(): void {
+  rateLimitStore.clear();
+  lastRateLimitPruneAt = 0;
+}
 
 export function checkRateLimit(
   clientIdentifier: string,
@@ -177,6 +200,18 @@ export function checkRateLimit(
 ): { allowed: boolean; remaining: number; resetTime: number } {
   const now = Date.now();
   const windowStart = now - windowMs;
+
+  if (rateLimitStore.size >= MAX_RATE_LIMIT_CLIENTS && !rateLimitStore.has(clientIdentifier)) {
+    if (now - lastRateLimitPruneAt >= Math.min(windowMs, 10000)) {
+      pruneRateLimitStore(now, windowStart);
+    }
+    if (rateLimitStore.size >= MAX_RATE_LIMIT_CLIENTS) {
+      const oldestKey = rateLimitStore.keys().next().value;
+      if (oldestKey !== undefined) {
+        rateLimitStore.delete(oldestKey);
+      }
+    }
+  }
 
   let record = rateLimitStore.get(clientIdentifier);
   if (!record) {

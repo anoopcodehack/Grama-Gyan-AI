@@ -1,0 +1,14 @@
+# Default code owners for review routing
+* @anooparjun05
+
+# Security-critical auth, rate limiting, and core engine
+/src/services/coreEngine.ts @anooparjun05
+
+# Database schemas and versioned migrations
+/backend/models/ @anooparjun05
+/backend/migrations/ @anooparjun05
+
+# CI/CD and deployment manifests
+/.github/ @anooparjun05
+/Dockerfile @anooparjun05
+/docker-compose.yml @anooparjun05

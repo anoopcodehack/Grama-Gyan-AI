@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import { connectDB } from "./config/db.js";
+import { connectDB, disconnectDB } from "./config/db.js";
 import { rateLimiter } from "./middleware/rateLimit.middleware.js";
 import healthRouter from "./routes/health.routes.js";
 import queryRouter from "./routes/query.routes.js";
@@ -36,8 +36,19 @@ app.get("/", (req, res) => {
   });
 });
 
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
   logger.info(`Grama-Gyan backend server is booted and listening on port ${PORT}`);
 });
+
+async function shutdown(signal) {
+  logger.info(`Received ${signal}; shutting down gracefully...`);
+  server.close(async () => {
+    await disconnectDB();
+    process.exit(0);
+  });
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
 
 export default app;

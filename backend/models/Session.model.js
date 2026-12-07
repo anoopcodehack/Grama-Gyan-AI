@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 const SessionSchema = new mongoose.Schema({
+  schemaVersion: { type: Number, default: 2 },
   studentId: { type: mongoose.Schema.Types.ObjectId, ref: "StudentProfile", required: true, index: true },
   messages: [{
     id: { type: String, required: true },
@@ -10,6 +11,7 @@ const SessionSchema = new mongoose.Schema({
     isOfflineCached: { type: Boolean, default: false },
     citations: [{
       chapter: String,
+      chapter_number: Number,
       page: Number,
       snippet: String,
       subject: String

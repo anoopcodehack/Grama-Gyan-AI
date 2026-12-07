@@ -9,7 +9,8 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist dist-server",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/**/*.test.ts"
+    "test": "tsx --test tests/**/*.test.ts",
+    "benchmark": "tsx scripts/load-benchmark.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.0.0",
